@@ -55,8 +55,17 @@ jobs:
       - name: 4 - Aceitar licencas
         shell: bash
         run: |
-          set -euxo pipefail
+          set +e
           yes | "$SDKMANAGER" --licenses
+          SDK_STATUS=${PIPESTATUS[1]}
+          set -e
+
+          if [ "$SDK_STATUS" -ne 0 ]; then
+            echo "Falha ao aceitar licencas Android."
+            exit "$SDK_STATUS"
+          fi
+
+          echo "Licencas Android aceitas com sucesso."
 
       - name: 5 - Instalar Android 36
         shell: bash
@@ -87,8 +96,9 @@ jobs:
           PROJECT_DIR="source/lumetv"
 
           if [ ! -f "$PROJECT_DIR/gradlew" ]; then
-            echo "ERRO: gradlew nao encontrado."
-            find source -maxdepth 4 -type f
+            echo "ERRO: gradlew nao encontrado em $PROJECT_DIR"
+            echo "Estrutura encontrada:"
+            find source -maxdepth 5 -type f
             exit 1
           fi
 
@@ -98,6 +108,7 @@ jobs:
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Projeto localizado:"
           ls -lah "$PROJECT_DIR"
 
       - name: 7 - Verificar Gradle
@@ -119,13 +130,24 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          find "$PROJECT_DIR" -type f -name "*.apk"
-          test -f "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
-      - name: 10 - Disponibilizar APK
+          APK=$(find "$PROJECT_DIR" \
+            -type f -path "*/build/outputs/apk/debug/*.apk" \
+            | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERRO: nenhum APK foi gerado."
+            exit 1
+          fi
+
+          echo "APK GERADO: $APK"
+          mkdir -p output
+          cp "$APK" output/LumeTV-AndroidTV.apk
+
+      - name: 10 - Publicar APK
         uses: actions/upload-artifact@v4
         with:
           name: LumeTV-AndroidTV-APK
-          path: source/lumetv/app/build/outputs/apk/debug/app-debug.apk
+          path: output/LumeTV-AndroidTV.apk
           if-no-files-found: error
           retention-days: 14
