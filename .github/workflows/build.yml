@@ -1,5 +1,5 @@
 
-name: Build LumeTV Android TV
+name: LumeTV - Android TV APK
 
 on:
   workflow_dispatch:
@@ -13,66 +13,119 @@ permissions:
 
 jobs:
   build:
-    name: Compilar LumeTV
+    name: Build LumeTV
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
-      - name: Baixar repositorio
+      - name: 1 - Checkout
         uses: actions/checkout@v4
 
-      - name: Configurar Java
+      - name: 2 - Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-
-      - name: Instalar plataforma Android
+      - name: 3 - Localizar Android SDK
+        shell: bash
         run: |
-          sdkmanager --install \
+          set -euxo pipefail
+
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "ANDROID_HOME nao configurado"
+            exit 1
+          fi
+
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager nao encontrado"
+            find "$ANDROID_HOME" -maxdepth 4 -type f
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "SDKMANAGER encontrado: $SDKMANAGER"
+
+      - name: 4 - Aceitar licencas
+        shell: bash
+        run: |
+          set -euxo pipefail
+          yes | "$SDKMANAGER" --licenses
+
+      - name: 5 - Instalar Android 36
+        shell: bash
+        run: |
+          set -euxo pipefail
+
+          "$SDKMANAGER" --install \
             "platforms;android-36" \
-            "build-tools;36.0.0"
+            "build-tools;36.0.0" \
+            "platform-tools"
 
-      - name: Extrair projeto
+      - name: 6 - Extrair codigo LumeTV
+        shell: bash
         run: |
-          mkdir -p source
+          set -euxo pipefail
 
           ZIP="LumeTV-frameXTV-integracao-fonte.zip"
 
           if [ ! -f "$ZIP" ]; then
             echo "ERRO: ZIP nao encontrado na raiz."
-            find . -maxdepth 3 -name "*.zip"
+            ls -lah
             exit 1
           fi
 
+          mkdir -p source
           unzip -q "$ZIP" -d source
 
-          GRADLEW=$(find source -type f -name gradlew | head -n 1)
+          PROJECT_DIR="source/lumetv"
 
-          if [ -z "$GRADLEW" ]; then
+          if [ ! -f "$PROJECT_DIR/gradlew" ]; then
             echo "ERRO: gradlew nao encontrado."
+            find source -maxdepth 4 -type f
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$GRADLEW")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          if [ ! -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "ERRO: Gradle wrapper incompleto."
+            exit 1
+          fi
 
-      - name: Compilar APK
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          ls -lah "$PROJECT_DIR"
+
+      - name: 7 - Verificar Gradle
+        shell: bash
         run: |
+          set -euxo pipefail
           cd "$PROJECT_DIR"
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug --stacktrace
+          ./gradlew --version
 
-      - name: Publicar APK
+      - name: 8 - Compilar APK Debug
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$PROJECT_DIR"
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: 9 - Conferir APK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          find "$PROJECT_DIR" -type f -name "*.apk"
+          test -f "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+      - name: 10 - Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
           name: LumeTV-AndroidTV-APK
-          path: "**/build/outputs/apk/debug/*.apk"
+          path: source/lumetv/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-. 
